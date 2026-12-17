@@ -669,6 +669,11 @@ svg text{stroke:var(--surface)}
   <input type="checkbox" id="shareOut" hidden disabled>
   <div id="syncNote" class="note" style="margin-bottom:8px">Saved on this device. To move your shortlist, log and profiles to another phone or computer, export here and import there.</div>
   <div class="pill-row" style="margin-bottom:14px"><button class="btn sm" id="xOut" type="button">Export my data</button><label class="btn sm" for="xIn" style="cursor:pointer">Import…</label><input type="file" id="xIn" accept="application/json,.json" hidden><span class="note" id="xNote" aria-live="polite"></span></div>
+  <details class="setd" id="syBox" style="margin-bottom:14px"><summary>Sync with my Google Sheet <span class="note" id="syState"></span></summary>
+   <p class="note" style="margin:4px 0 8px">Paste the web app link of your "Sole Search sync" Sheet and its sync key. Once connected, every device with the same link shares your shoes, shortlist and run log, and the weekly scan reads your shortlist from the Sheet.</p>
+   <div class="pill-row"><input id="syU" type="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" aria-label="Web app link" style="flex:2 1 260px;min-height:34px;padding:4px 10px"><input id="syK" type="password" autocomplete="off" placeholder="Sync key" aria-label="Sync key" style="flex:1 1 140px;min-height:34px;padding:4px 10px"><button class="btn sm pri" id="syGo" type="button">Connect</button><button class="btn sm" id="syOff" type="button" hidden>Disconnect</button></div>
+   <div class="note" id="syMsg" aria-live="polite" style="margin-top:6px"></div>
+  </details>
   <div id="runBox" class="soft" style="margin-bottom:16px">
    <h3 style="margin:0 0 4px">Run log</h3>
    <p class="note" style="margin:0 0 10px">Log each run and how your knee felt (0 = no pain, 10 = worst). Add the next-morning score the day after. Your log stays private: it's never sent with shared verdicts. Not medical advice; your physio's plan decides.</p>
@@ -692,8 +697,28 @@ svg text{stroke:var(--surface)}
 <footer class="wrap foot">Lab figures from RunRepeat reviews (men's US 9, cut-in-half shoes), checked 4 December 2026. Foam families are read from the brand's published foam name. Labels show where each figure comes from: Lab (measured), Claim (brand spec), ≈ (converted or estimated). Torsional ≈ values convert RunRepeat's older 1–5 score (3 ≈ 14, 4 ≈ 17, 5 ≈ 20 Nm). Not medical advice.</footer>
 
 <script>
-/* Sole Search app build: data comes from data/db.json (updated by the weekly scan); your log stays on this device */
-window.claude={use:async n=>{if(n!=='db')return null;try{const r=await fetch('data/db.json',{cache:'no-cache'});if(!r.ok)return null;const d=await r.json();return{collection:c=>({get:async()=>({docs:(d[c]||[]).map(v=>({data:()=>v}))})})}}catch(e){return null}}};
+/* Sole Search app build: shoe data from data/db.json (updated by the weekly scan).
+   Your log (shoes, shortlist, run log) stays on this device, or syncs with your own Google Sheet once you connect it under My shoes. */
+(function(){
+let SY=null;try{SY=JSON.parse(localStorage.getItem('ss-sync')||'null')}catch(e){}
+if(!(SY&&/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(SY.u)&&typeof SY.k==='string'&&SY.k))SY=null;
+window.__ssSync=SY;
+const stamp=()=>{try{localStorage.setItem('ss-sync-at',String(Date.now()))}catch(e){}};
+async function pull(){const r=await fetch(SY.u+'?k='+encodeURIComponent(SY.k),{cache:'no-store'});const j=await r.json();if(j.error)throw new Error(j.error);stamp();return j.doc||null}
+async function push(v){const r=await fetch(SY.u,{method:'POST',body:JSON.stringify({k:SY.k,doc:v})});const j=await r.json();if(j.error)throw new Error(j.error);stamp()}
+function sheetDoc(){let last=null,t=null,pend=null;const snap=d=>({exists:!!d,data:()=>JSON.parse(JSON.stringify(d))});
+ return {get:async()=>{const d=await pull();last=JSON.stringify(d);return snap(d)},
+  set(v){pend=v;last=JSON.stringify(v);clearTimeout(t);return new Promise((res,rej)=>{t=setTimeout(()=>push(pend).then(res,rej),1500)})},
+  onSnapshot(cb,err){const check=()=>{if(document.hidden||t&&pend&&JSON.stringify(pend)!==last)return;pull().then(d=>{const s=JSON.stringify(d);if(s!==last){last=s;cb(snap(d))}},e=>{if(err)err(e)})};
+   setInterval(check,60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});return()=>{}},
+  delete:()=>Promise.resolve()}}
+const none={get:async()=>({exists:false,data:()=>null}),set:()=>Promise.reject(new Error('not available')),delete:()=>Promise.resolve(),onSnapshot:()=>()=>{}};
+window.claude={use:async n=>{
+ if(n==='user')return SY?{id:async()=>'me'}:null;
+ if(n!=='db')return null;
+ let d={};try{const r=await fetch('data/db.json',{cache:'no-cache'});if(r.ok)d=await r.json()}catch(e){}
+ return{collection:c=>({get:async()=>({docs:(d[c]||[]).map(v=>({data:()=>v}))})}),doc:path=>SY&&/^data\/users\//.test(path)?sheetDoc():none}}};
+})();
 </script>
 <script>
 {
@@ -1793,7 +1818,7 @@ function apply(d){if(!d||typeof d.own!=='object')return;const o={};Object.entrie
 (async()=>{try{if(!window.claude||!window.claude.use)return;const[db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);if(!db||!user)return;const id=await user.id();if(!id)return;
  DOC=db.doc('data/users/'+id+'/log');OUT=db.doc('outcomes/'+id);$('shareOut').disabled=false;const snap=await DOC.get();
  if(snap.exists){const d=snap.data(),local=Object.keys(own).length;Object.entries(own).forEach(([n,e])=>{if(!d.own||!d.own[n]){d.own=d.own||{};d.own[n]=e}});if(!d.mate&&mate)d.mate=mate;if(!d.my&&my)d.my=my;if(!d.short&&Object.keys(short).length)d.short=short;if(!d.profiles&&Object.keys(PROF).length)d.profiles=PROF;if(runs.length){const ids=new Set((d.runs||[]).map(r=>r&&r.id));d.runs=(Array.isArray(d.runs)?d.runs:[]).concat(runs.filter(r=>!ids.has(r.id)));if(d.plim==null&&plim!=null)d.plim=plim}apply(d);if(local)save()}else if(Object.keys(own).length||mate||runs.length)save();
- $('syncNote').textContent='Saved to your account: your log and sole mate follow you to any device where you open this page.';
+ $('syncNote').textContent='Synced with your Google Sheet: your shoes, shortlist and run log follow you to every device connected to it.';
  DOC.onSnapshot(s=>{if(s.exists)apply(s.data())},()=>{})}catch(e){}})();
 const h=(location.hash||'').slice(1);if(['top','compare','short','missing','notes','mine'].includes(h))view(h);else if(routeHash()){try{localStorage.setItem('ss-onb','1')}catch(e){}$('onb').hidden=true}
 window.addEventListener('hashchange',()=>{const k=(location.hash||'').slice(1);if(['find','top','compare','short','missing','notes','mine'].includes(k))view(k);else routeHash()});
@@ -1805,6 +1830,16 @@ const note=t=>{const n=document.getElementById('xNote');if(n)n.textContent=t};
 document.getElementById('xOut').addEventListener('click',()=>{const o={app:'sole-search',v:1,at:new Date().toISOString().slice(0,10),data:{}};K.forEach(k=>{try{const v=localStorage.getItem(k);if(v!==null)o.data[k]=JSON.parse(v)}catch(e){}});
  const b=new Blob([JSON.stringify(o,null,1)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='sole-search-'+o.at+'.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);note('Exported.')});
 document.getElementById('xIn').addEventListener('change',async e=>{const f=e.target.files&&e.target.files[0];if(!f)return;try{const o=JSON.parse(await f.text());if(!o||o.app!=='sole-search'||typeof o.data!=='object')throw 0;let n=0;Object.entries(o.data).forEach(([k,v])=>{if(K.includes(k)){localStorage.setItem(k,JSON.stringify(v));n++}});note('Imported. Reloading…');setTimeout(()=>location.reload(),400)}catch(x){note('That file isn\'t a Sole Search export.')}e.target.value=''});
+(function(){const SY=window.__ssSync,st=document.getElementById('syState'),msg=document.getElementById('syMsg');
+ if(SY){let a=+localStorage.getItem('ss-sync-at')||0;st.textContent=a?'· connected, last sync '+new Date(a).toLocaleString():'· connected';document.getElementById('syU').value=SY.u;document.getElementById('syOff').hidden=false;document.getElementById('syGo').textContent='Reconnect'}else st.textContent='· not connected';
+ document.getElementById('syGo').addEventListener('click',async()=>{const u=document.getElementById('syU').value.trim(),k=document.getElementById('syK').value.trim()||(SY&&SY.k)||'';
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)){msg.textContent='That doesn\'t look like a web app link. It starts with https://script.google.com/macros/s/ and ends with /exec.';return}
+  if(!k){msg.textContent='Add the sync key.';return}msg.textContent='Checking…';
+  try{const r=await fetch(u+'?k='+encodeURIComponent(k),{cache:'no-store'});const j=await r.json();if(j.error)throw new Error(j.error==='denied'?'The Sheet refused the key.':j.error);
+   localStorage.setItem('ss-sync',JSON.stringify({u,k}));msg.textContent='Connected. Reloading…';setTimeout(()=>location.reload(),500)}
+  catch(e){msg.textContent=(e&&e.message&&/key/.test(e.message))?e.message:'Couldn\'t reach the Sheet. Check the link, and that the web app is deployed with access for "Anyone".'}});
+ document.getElementById('syOff').addEventListener('click',()=>{localStorage.removeItem('ss-sync');localStorage.removeItem('ss-sync-at');msg.textContent='Disconnected. Your log stays on this device.';setTimeout(()=>location.reload(),500)});
+})();
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 })();
 </script>
