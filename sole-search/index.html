@@ -669,6 +669,13 @@ svg text{stroke:var(--surface)}
   <input type="checkbox" id="shareOut" hidden disabled>
   <div id="syncNote" class="note" style="margin-bottom:8px">Saved on this device. To move your shortlist, log and profiles to another phone or computer, export here and import there.</div>
   <div class="pill-row" style="margin-bottom:14px"><button class="btn sm" id="xOut" type="button">Export my data</button><label class="btn sm" for="xIn" style="cursor:pointer">Import…</label><input type="file" id="xIn" accept="application/json,.json" hidden><span class="note" id="xNote" aria-live="polite"></span></div>
+  <div id="runBox" class="soft" style="margin-bottom:16px">
+   <h3 style="margin:0 0 4px">Run log</h3>
+   <p class="note" style="margin:0 0 10px">Log each run and how your knee felt (0 = no pain, 10 = worst). Add the next-morning score the day after. Your log stays private: it's never sent with shared verdicts. Not medical advice; your physio's plan decides.</p>
+   <div class="pill-row" id="runForm"><input type="date" id="runDate" aria-label="Date of the run"><select id="runShoe" aria-label="Shoe"></select><input type="number" id="runKm" min="0.1" max="300" step="0.1" placeholder="km" aria-label="Distance in km" style="width:5.5em"><select id="runKd" aria-label="Knee during the run, 0 to 10"></select><select id="runKn" aria-label="Knee next morning, 0 to 10"></select><input type="text" id="runNote" maxlength="120" placeholder="Note (optional)" aria-label="Note" style="flex:1 1 160px;min-height:32px;padding:4px 10px"><button class="btn sm pri" id="runAdd" type="button">Log run</button></div>
+   <div class="note" id="runMsg" aria-live="polite" style="margin-top:6px"></div>
+   <div id="runOut"></div>
+  </div>
   <div id="mineSum" class="soft" style="margin-bottom:16px"></div>
   <div class="pickrow"><label>Add a shoe you own <select id="ownAdd"><option value=""></option></select></label><select id="ownAddS" aria-label="Your verdict"><option value="owned">Own it (no verdict yet)</option><option value="kept">Kept</option><option value="loved">Loved</option><option value="returned">Returned</option><option value="regret">Regret</option></select><button class="btn sm pri" id="ownAddGo">Add to my shoes</button></div>
   <div class="scroll"><table id="mineTbl"></table></div>
@@ -1479,7 +1486,7 @@ function renderMissing(){pickSync('missSel');const x=byName($('missSel').value);
  $('missStory').innerHTML=story}
 function renderNotes(){const m=mate&&byName(mate),hit=m&&REL.find(r=>r.succ===m.m);$('noteBanner').innerHTML=hit?`<div class="banner">Your sole mate, the ${mate}, has a successor coming: ${hit.m}, ${hit.d}. We'll measure it and tell you if it still matches.</div>`:(m?`<div class="banner">No announced successor for your sole mate, the ${mate}, yet.</div>`:'');
  $('relTbl').innerHTML=`<thead><tr><th>Shoe</th><th>Expected</th><th>Replaces</th><th>Reported by</th></tr></thead><tbody>${REL.filter(r=>{const t=norm($('relQ').value);return !t||t.split(' ').every(w=>norm(r.m+' '+r.d+' '+(r.succ||'')).includes(w))}).map(r=>`<tr><td><b>${r.m}</b></td><td class="n">${r.d}</td><td>${r.succ||''}</td><td><a href="${r.u}">${r.src}</a></td></tr>`).join('')}</tbody>`}
-function renderMine(){const e=Object.entries(own);const c={owned:0,kept:0,loved:0,returned:0,regret:0};let km=0;e.forEach(([n,o])=>{if(c[o.s]!=null)c[o.s]++;km+=+o.km||0});
+function renderMine(){try{renderRuns()}catch(err){console.error(err)}const e=Object.entries(own);const c={owned:0,kept:0,loved:0,returned:0,regret:0};let km=0;e.forEach(([n,o])=>{if(c[o.s]!=null)c[o.s]++;km+=+o.km||0});
  $('mineSum').innerHTML=e.length?`<b>${e.length} shoe${e.length===1?'':'s'} logged</b> · ${c.owned?c.owned+' just owned (not used for tuning) · ':''}${c.loved} loved · ${c.kept} kept · ${c.returned} returned · ${c.regret} regretted · ${km} km in total`:'Nothing logged yet. Add a shoe below, or open any shoe and tell us whether you own it.';
  $('mineTbl').innerHTML=e.length?`<thead><tr><th>Shoe</th><th>Verdict</th><th>km</th><th>Life used</th><th></th></tr></thead><tbody>${e.map(([n,o])=>{const x=byName(n),L=x&&lifeKm(x),u=L&&o.km?o.km/L:null,rp=u!=null&&u>=0.8&&x?replacementFor(x):null;return `<tr><td>${x?`<button class="linkish" data-i="${S.indexOf(x)}">${esc(n)}</button>`:esc(n)}</td><td>${o.s}</td><td class="n"><input type="number" min="0" max="5000" step="10" data-km="${esc(n)}" value="${o.km||''}" style="width:5.5em" aria-label="km run in ${esc(n)}"></td><td>${u==null?(L?'<span class="note">add km</span>':''):`<b style="${u>=0.8?'color:var(--miss)':''}">${Math.round(u*100)}%</b> <span class="note">of ≈ ${L} km</span>${rp?`<div class="note">Time to look for a new pair. Closest current: <button class="linkish" data-i="${S.indexOf(rp.y)}">${esc(name(rp.y))}</button> (${rp.m.s.toFixed(0)}% alike)</div>`:''}`}</td><td><button class="btn sm" data-del="${n}">Remove</button></td></tr>`}).join('')}</tbody><caption class="note" style="caption-side:bottom;text-align:left;padding-top:6px">Life used is a rough guide from lab durability tests on the usual 480–800 km range; heavier runners and rough surfaces wear shoes faster.</caption>`:''}
 
@@ -1715,16 +1722,77 @@ load('After meniscectomy');if(st.inj!=='knee'&&store.get('ss-inj',null)===null)s
  const q=await db.collection('says').get();const o={};q.docs.forEach(d=>{const v=d.data();if(v&&typeof v.shoe==='string')o[v.shoe]=v});SAYS=o;saysState='ready';renderSays(st.sel);renderStage(st.sel);renderRows();try{renderAList()}catch(e){}}catch(e){saysState='off';renderSays(st.sel)}})();
 /* keep the log across devices: each viewer's private db subtree */
 let DOC=null;
+/* ===== Run log (v51): runs per shoe with knee check-ins. Private: synced to your own account only, never to shared outcomes. ===== */
+let runs=store.get('ss-runs',[]);if(!Array.isArray(runs))runs=[];
+let plim=store.get('ss-plim',null);if(plim!=null&&!(plim>=0&&plim<=10))plim=null;
+const RUN_MAX=600;
+const isoD=d=>d.toISOString().slice(0,10);
+const todayD=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return isoD(d)};
+const sc10=v=>v===''||v==null||isNaN(+v)?null:Math.max(0,Math.min(10,Math.round(+v)));
+function runOk(r){return r&&typeof r.id==='string'&&typeof r.d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.d)&&typeof r.shoe==='string'&&+r.km>0&&+r.km<=300}
+function cleanRun(r){return {id:r.id.slice(0,24),d:r.d,shoe:r.shoe.slice(0,80),km:Math.round(+r.km*10)/10,kd:sc10(r.kd),kn:sc10(r.kn),note:typeof r.note==='string'?r.note.slice(0,120):''}}
+runs=runs.filter(runOk).map(cleanRun);
+const saveRuns=()=>{store.set('ss-runs',runs);store.set('ss-plim',plim)};
+function weekStart(ds){const d=new Date(ds+'T12:00:00Z');const w=(d.getUTCDay()+6)%7;d.setUTCDate(d.getUTCDate()-w);return isoD(d)}
+function lastWeeks(n){const out=[];let ws=weekStart(todayD());for(let i=0;i<n;i++){out.unshift(ws);const d=new Date(ws+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-7);ws=isoD(d)}return out}
+function weekAgg(n){const W=lastWeeks(n),m={};W.forEach(w=>m[w]={km:0,n:0,kd:null,kn:null});runs.forEach(r=>{const a=m[weekStart(r.d)];if(!a)return;a.km+=r.km;a.n++;if(r.kd!=null)a.kd=Math.max(a.kd??0,r.kd);if(r.kn!=null)a.kn=Math.max(a.kn??0,r.kn)});return W.map(w=>({w,...m[w],km:Math.round(m[w].km*10)/10}))}
+const dm=ds=>{const [y,mo,d]=ds.split('-');return +d+'.'+ +mo+'.'};
+const avg=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
+const f1=v=>v==null?'–':(Math.round(v*10)/10).toString();
+function ownKm(shoe,delta){if(!shoe)return;if(!own[shoe])own[shoe]={s:'owned'};own[shoe].km=Math.max(0,Math.round(((+own[shoe].km||0)+delta)*10)/10)}
+function runFlags(r){const f=[];if(r.kd!=null&&r.kn!=null&&r.kn>r.kd)f.push('worse next morning');if(plim!=null&&((r.kd??-1)>plim||(r.kn??-1)>plim))f.push('over your physio\u2019s limit');return f}
+function runChart(A){const W=640,H=170,L=34,R=34,T=18,B=24,cw=(W-L-R)/A.length,mx=Math.max(10,...A.map(a=>a.km)),y=v=>T+(H-T-B)*(1-v/mx),yk=v=>T+(H-T-B)*(1-v/10);
+ let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly distance for the last ${A.length} weeks, with the worst knee score each week" style="width:100%;height:auto;display:block">`;
+ [0,.5,1].forEach(f=>{const v=Math.round(mx*f);s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end" font-size="10" fill="var(--mut)">${v}</text>`});
+ s+=`<text x="${L-6}" y="${T-6}" text-anchor="end" font-size="10" fill="var(--mut)">km</text><text x="${W-R+6}" y="${T-6}" font-size="10" fill="var(--cur)">knee</text>`;
+ [0,5,10].forEach(v=>{s+=`<text x="${W-R+6}" y="${yk(v)+4}" font-size="10" fill="var(--cur)">${v}</text>`});
+ if(plim!=null)s+=`<line x1="${L}" x2="${W-R}" y1="${yk(plim)}" y2="${yk(plim)}" stroke="var(--cur)" stroke-dasharray="4 4" stroke-width="1"/>`;
+ const pts=[];A.forEach((a,i)=>{const x=L+i*cw,cur=i===A.length-1;if(a.km>0){s+=`<rect x="${x+cw*.2}" y="${y(a.km)}" width="${cw*.6}" height="${H-B-y(a.km)}" rx="2" fill="${cur?'var(--lens)':'var(--ink)'}" opacity="${cur?1:.82}"/><text x="${x+cw/2}" y="${y(a.km)-4}" text-anchor="middle" font-size="10" fill="var(--ink)">${f1(a.km)}</text>`}
+  s+=`<text x="${x+cw/2}" y="${H-8}" text-anchor="middle" font-size="10" fill="var(--mut)">${cur?'this wk':dm(a.w)}</text>`;const k=a.kn??a.kd;if(k!=null)pts.push([x+cw/2,yk(k)])});
+ if(pts.length>1)s+=`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="var(--cur)" stroke-width="1.5"/>`;pts.forEach(p=>{s+=`<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="var(--cur)"/>`});
+ return s+'</svg>'}
+function physioText(){const since=lastWeeks(4)[0],R=runs.filter(r=>r.d>=since).sort((a,b)=>a.d.localeCompare(b.d));const A=weekAgg(4);
+ let t=`Run log, last 4 weeks (from ${since})\nKnee: 0 = no pain, 10 = worst. "Next" = next morning.\n\nWeekly km: `+A.map(a=>`${a.w}: ${f1(a.km)} km in ${a.n} run${a.n===1?'':'s'}`).join('; ')+'\n\n';
+ t+=R.map(r=>`${r.d}  ${r.km} km  ${r.shoe}  knee during ${r.kd??'–'}, next ${r.kn??'–'}${r.note?'  ('+r.note+')':''}${runFlags(r).length?'  ['+runFlags(r).join(', ')+']':''}`).join('\n');
+ return t+(plim!=null?`\n\nLimit set from physio: ${plim}/10`:'')}
+function renderRuns(){const box=$('runOut');if(!box)return;const names=Object.keys(own).sort((a,b)=>a.localeCompare(b));
+ const sel=$('runShoe'),last=runs.length?runs[runs.length-1].shoe:'',cur=sel.value||last;sel.innerHTML=names.length?names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join(''):'<option value="">Add a shoe below first</option>';if(names.includes(cur))sel.value=cur;
+ if(!$('runDate').value)$('runDate').value=todayD();$('runDate').max=todayD();
+ if(!runs.length){box.innerHTML=`<p class="note" style="margin:10px 0 0">No runs logged yet. Each run you log also adds its km to that shoe below, so "Life used" keeps itself up to date.</p>`;return}
+ const first=runs.reduce((m,r)=>r.d<m?r.d:m,todayD()),span=Math.round((new Date(weekStart(todayD()))-new Date(weekStart(first)))/6048e5)+1,A=weekAgg(Math.max(4,Math.min(12,span))),full=A.slice(0,-1),lw=full[full.length-1],pw=full[full.length-2];
+ let h=`<div style="margin-top:14px">${runChart(A)}</div>`;
+ const notes=[];if(lw&&pw&&pw.km>0&&lw.km>pw.km*1.3)notes.push(`Last week was ${Math.round((lw.km/pw.km-1)*100)}% more distance than the week before. In 874 novice runners, weekly increases above 30% went with about 1.6\u00d7 the rate of distance-related injuries, though that wasn\u2019t statistically certain (Nielsen 2014). Your physio\u2019s plan comes first.`);
+ const flagged=runs.filter(r=>r.d>=lastWeeks(2)[0]&&runFlags(r).length);if(flagged.length)notes.push(`${flagged.length} run${flagged.length===1?'':'s'} in the last two weeks ${flagged.length===1?'is':'are'} flagged (${[...new Set(flagged.flatMap(runFlags))].join(', ')}). Worth mentioning to your physio.`);
+ const open=runs.filter(r=>r.kn==null&&r.d<todayD()).length;if(open)notes.push(`${open} run${open===1?'':'s'} still need${open===1?'s':''} a next-morning score.`);
+ h+=notes.map(n=>`<p style="margin:8px 0 0;font-size:13px">${esc(n)}</p>`).join('');
+ const G={};runs.forEach(r=>{(G[r.shoe]=G[r.shoe]||[]).push(r)});
+ h+=`<h3 style="margin:18px 0 6px;font-size:15px">By shoe</h3><div class="scroll"><table><thead><tr><th>Shoe</th><th>Runs</th><th>km</th><th>Knee during</th><th>Next morning</th></tr></thead><tbody>${Object.entries(G).sort((a,b)=>b[1].length-a[1].length).map(([n,R])=>{const d=avg(R.map(r=>r.kd).filter(v=>v!=null)),k=avg(R.map(r=>r.kn).filter(v=>v!=null));return `<tr><td>${esc(n)}</td><td class="n">${R.length}</td><td class="n">${f1(R.reduce((s,r)=>s+r.km,0))}</td><td class="n">${f1(d)}</td><td class="n">${f1(k)}</td></tr>`}).join('')}</tbody></table></div>`;
+ if(Object.keys(G).length>1)h+=`<p class="note" style="margin:6px 0 0">Averages say more once a shoe has 5 or more runs: on any single day, distance, pace and sleep move your knee more than the shoe does.</p>`;
+ const recent=runs.slice().sort((a,b)=>b.d.localeCompare(a.d)||b.id.localeCompare(a.id)).slice(0,12),opt=v=>`<option value="">–</option>`+Array.from({length:11},(_,i)=>`<option value="${i}"${v===i?' selected':''}>${i}</option>`).join('');
+ h+=`<h3 style="margin:18px 0 6px;font-size:15px">Recent runs</h3><div class="scroll"><table><thead><tr><th>Date</th><th>Shoe</th><th>km</th><th>Knee during</th><th>Next morning</th><th></th></tr></thead><tbody>${recent.map(r=>{const fl=runFlags(r);return `<tr><td class="n">${dm(r.d)}</td><td>${esc(r.shoe)}${r.note?`<div class="note">${esc(r.note)}</div>`:''}${fl.length?`<div class="whyout">${esc(fl.join(', '))}</div>`:''}</td><td class="n">${r.km}</td><td><select data-rk="kd" data-rid="${esc(r.id)}" aria-label="Knee during, ${esc(r.d)}">${opt(r.kd)}</select></td><td><select data-rk="kn" data-rid="${esc(r.id)}" aria-label="Knee next morning, ${esc(r.d)}">${opt(r.kn)}</select></td><td><button class="linkish" data-rdel="${esc(r.id)}" aria-label="Delete run on ${esc(r.d)}">Delete</button></td></tr>`}).join('')}</tbody></table></div>`;
+ h+=`<div class="pill-row" style="margin-top:12px"><label class="lab" style="display:flex;gap:6px;align-items:center">Pain limit from your physio <select id="runLim"><option value="">not set</option>${Array.from({length:11},(_,i)=>`<option value="${i}"${plim===i?' selected':''}>${i}/10</option>`).join('')}</select></label><button class="btn sm" id="runCopy">Copy last 4 weeks for my physio</button><span class="note" id="runCopyNote" aria-live="polite"></span></div>`;
+ box.innerHTML=h}
+function runAdd(){const d=$('runDate').value,shoe=$('runShoe').value,km=+$('runKm').value;
+ if(!shoe){$('runMsg').textContent='Add the shoe under "Add a shoe you own" first.';return}if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>todayD()){$('runMsg').textContent='Pick a date up to today.';return}if(!(km>0&&km<=300)){$('runMsg').textContent='Enter the distance in km.';return}
+ const r=cleanRun({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),d,shoe,km,kd:$('runKd').value,kn:$('runKn').value,note:$('runNote').value.trim()});
+ runs.push(r);if(runs.length>RUN_MAX)runs=runs.slice(-RUN_MAX);ownKm(shoe,r.km);$('runKm').value='';$('runKd').value='';$('runKn').value='';$('runNote').value='';$('runMsg').textContent=`Logged ${r.km} km in the ${shoe}.`;saveRuns();save();renderMine()}
+(function(){const o=(lab)=>`<option value="">${lab}</option>`+Array.from({length:11},(_,i)=>`<option value="${i}">${i}</option>`).join('');const a=$('runKd'),b=$('runKn');if(a)a.innerHTML=o('Knee during');if(b)b.innerHTML=o('Next morning');
+ $('runAdd')?.addEventListener('click',runAdd);
+ $('runBox')?.addEventListener('change',e=>{const t=e.target;if(t.dataset.rk){const r=runs.find(x=>x.id===t.dataset.rid);if(r){r[t.dataset.rk]=sc10(t.value);saveRuns();save();renderRuns()}}else if(t.id==='runLim'){plim=sc10(t.value);saveRuns();save();renderRuns()}});
+ $('runBox')?.addEventListener('click',e=>{const del=e.target.closest('[data-rdel]');if(del){const i=runs.findIndex(x=>x.id===del.dataset.rdel);if(i>=0){const r=runs[i];if(del.dataset.sure!=='1'){del.dataset.sure='1';del.textContent='Sure?';setTimeout(()=>{if(del.isConnected){del.dataset.sure='';del.textContent='Delete'}},3000);return}runs.splice(i,1);if(own[r.shoe])ownKm(r.shoe,-r.km);saveRuns();save();renderMine()}}
+  if(e.target.id==='runCopy'){const t=physioText();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{$('runCopyNote').textContent='Copied. Paste it into a message or email.'},()=>{$('runCopyNote').textContent='Copy didn\u2019t work here; select the text below.';const p=document.createElement('textarea');p.value=t;p.rows=8;p.style.width='100%';p.readOnly=true;$('runOut').appendChild(p);p.select()})}});
+})();
 /* opt-in: verdicts + target settings to outcomes/<viewer id>, readable only by the app owner; never name, weight or km */
 function shareSync(){if(!OUT)return;const ok=Object.fromEntries(Object.entries(own).map(([n,e])=>[n,{s:e.s}]));if(shareOut&&Object.keys(ok).length)OUT.set({own:ok,t:st.t,w:st.w,preset:st.preset||null,reg:st.reg,at:Date.now()}).catch(()=>{});else if(!shareOut)OUT.delete().catch(()=>{})}
-function save(){try{shareSync()}catch(e){}store.set('ss-own',own);store.set('ss-mate',mate);store.set('ss-learn',learn);if(DOC)DOC.set({own,mate,learn,my,short,profiles:PROF,market:st.market,at:Date.now()}).catch(()=>{$('syncNote').textContent='Could not reach your account just now; saved in this browser.'})}
+function save(){try{shareSync()}catch(e){}store.set('ss-own',own);store.set('ss-mate',mate);store.set('ss-learn',learn);if(DOC)DOC.set({own,mate,learn,my,short,profiles:PROF,market:st.market,runs,plim,at:Date.now()}).catch(()=>{$('syncNote').textContent='Could not reach your account just now; saved in this browser.'})}
 function apply(d){if(!d||typeof d.own!=='object')return;const o={};Object.entries(d.own).forEach(([n,e])=>{if(byName(n)&&e&&['owned','kept','loved','returned','regret'].includes(e.s))o[n]=e.km?{s:e.s,km:Math.max(0,Math.min(99999,+e.km||0))}:{s:e.s}});if(d.my&&typeof d.my.shoe==='string'&&byName(d.my.shoe)&&+d.my.size>0&&['US','UK','EU'].includes(d.my.sys)&&JSON.stringify(d.my)!==JSON.stringify(my)){my={shoe:d.my.shoe,size:+d.my.size,sys:d.my.sys};store.set('ss-my',my);try{renderFit(st.sel)}catch(e){}}
  if(d.profiles&&typeof d.profiles==='object'){const o3={};Object.entries(d.profiles).slice(0,8).forEach(([n,p])=>{if(typeof n==='string'&&n.length<=30&&profOk(p))o3[n]=p});if(JSON.stringify(o3)!==JSON.stringify(PROF)){PROF=o3;store.set('ss-prof',PROF);try{renderProf($('profSel').value)}catch(e){}}}
  if(d.short&&typeof d.short==='object'){const o2={};Object.entries(d.short).slice(0,SHORT_MAX).forEach(([n,e])=>{if(byName(n))o2[n]={target:e&&+e.target>0?+e.target:null,...(e&&typeof e.c==='string'&&/^[A-Z]{3}$/.test(e.c)?{c:e.c}:{})}});if(JSON.stringify(o2)!==JSON.stringify(short)){short=o2;store.set('ss-short',short);try{renderShort();renderRows()}catch(e){}}}
+ if(Array.isArray(d.runs)){const rr=d.runs.filter(runOk).slice(-RUN_MAX).map(cleanRun),pl=sc10(d.plim);if(JSON.stringify(rr)!==JSON.stringify(runs)||pl!==plim){runs=rr;plim=pl;saveRuns();try{renderRuns()}catch(e){}}}
  const m=typeof d.mate==='string'&&byName(d.mate)?d.mate:null,l=d.learn!==false;if(JSON.stringify([o,m,l])===JSON.stringify([own,mate,learn]))return;own=o;mate=m;learn=l;$('learn').checked=learn;store.set('ss-own',own);store.set('ss-mate',mate);store.set('ss-learn',learn);all();renderMine();renderNotes()}
 (async()=>{try{if(!window.claude||!window.claude.use)return;const[db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);if(!db||!user)return;const id=await user.id();if(!id)return;
  DOC=db.doc('data/users/'+id+'/log');OUT=db.doc('outcomes/'+id);$('shareOut').disabled=false;const snap=await DOC.get();
- if(snap.exists){const d=snap.data(),local=Object.keys(own).length;Object.entries(own).forEach(([n,e])=>{if(!d.own||!d.own[n]){d.own=d.own||{};d.own[n]=e}});if(!d.mate&&mate)d.mate=mate;if(!d.my&&my)d.my=my;if(!d.short&&Object.keys(short).length)d.short=short;if(!d.profiles&&Object.keys(PROF).length)d.profiles=PROF;apply(d);if(local)save()}else if(Object.keys(own).length||mate)save();
+ if(snap.exists){const d=snap.data(),local=Object.keys(own).length;Object.entries(own).forEach(([n,e])=>{if(!d.own||!d.own[n]){d.own=d.own||{};d.own[n]=e}});if(!d.mate&&mate)d.mate=mate;if(!d.my&&my)d.my=my;if(!d.short&&Object.keys(short).length)d.short=short;if(!d.profiles&&Object.keys(PROF).length)d.profiles=PROF;if(runs.length){const ids=new Set((d.runs||[]).map(r=>r&&r.id));d.runs=(Array.isArray(d.runs)?d.runs:[]).concat(runs.filter(r=>!ids.has(r.id)));if(d.plim==null&&plim!=null)d.plim=plim}apply(d);if(local)save()}else if(Object.keys(own).length||mate||runs.length)save();
  $('syncNote').textContent='Saved to your account: your log and sole mate follow you to any device where you open this page.';
  DOC.onSnapshot(s=>{if(s.exists)apply(s.data())},()=>{})}catch(e){}})();
 const h=(location.hash||'').slice(1);if(['top','compare','short','missing','notes','mine'].includes(h))view(h);else if(routeHash()){try{localStorage.setItem('ss-onb','1')}catch(e){}$('onb').hidden=true}
@@ -1732,7 +1800,7 @@ window.addEventListener('hashchange',()=>{const k=(location.hash||'').slice(1);i
 }
 </script>
 <script>
-(function(){const K=['ss-own','ss-mate','ss-learn','ss-my','ss-short','ss-prof','ss-inj','ss-feet','ss-market','ss-rot','ss-view','ss-f','ss-onb','ss-how','ss-share','ss-releases'];
+(function(){const K=['ss-own','ss-mate','ss-learn','ss-my','ss-short','ss-prof','ss-inj','ss-feet','ss-market','ss-rot','ss-view','ss-f','ss-onb','ss-how','ss-share','ss-releases','ss-runs','ss-plim'];
 const note=t=>{const n=document.getElementById('xNote');if(n)n.textContent=t};
 document.getElementById('xOut').addEventListener('click',()=>{const o={app:'sole-search',v:1,at:new Date().toISOString().slice(0,10),data:{}};K.forEach(k=>{try{const v=localStorage.getItem(k);if(v!==null)o.data[k]=JSON.parse(v)}catch(e){}});
  const b=new Blob([JSON.stringify(o,null,1)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='sole-search-'+o.at+'.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);note('Exported.')});
